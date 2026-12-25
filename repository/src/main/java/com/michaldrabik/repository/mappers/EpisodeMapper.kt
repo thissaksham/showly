@@ -40,17 +40,19 @@ class EpisodeMapper @Inject constructor() {
       return date.atStartOfDay(ZoneOffset.UTC)
     }
 
-    // TMDB dates can be a day early for streaming shows to match the West Coast drop. Pair that
-    // with TVDB's 00:00 "official" slot and the episode lands 24h too soon. We look ahead to
-    // find the first of the show's official air days that matches or follows the TMDB date.
-    if (airTime.day.isNotBlank()) {
-      val officialDays = airTime.day.split(",")
-      for (i in 0..6) {
-        val candidate = date.plusDays(i.toLong())
-        if (officialDays.contains(candidate.dayOfWeek.name.lowercase())) {
-          date = candidate
-          break
-        }
+    // TMDB dates can be a day early for midnight-slot streaming shows to match the West Coast drop
+    // (e.g. Tuesday 21:00 PT vs Wednesday 00:00 ET). Only shift forward by that single day when the
+    // TVDB slot is midnight; scanning up to 6 days ahead pushes episodes whose season, premiere,
+    // or special airs on a different weekday from TVDB's series-level schedule days into the future.
+    if (time == LocalTime.MIDNIGHT && airTime.day.isNotBlank()) {
+      val officialDays = airTime.day
+        .split(",")
+        .map { it.trim().lowercase() }
+        .filter { it.isNotBlank() }
+      val currentDay = date.dayOfWeek.name.lowercase()
+      val nextDay = date.plusDays(1).dayOfWeek.name.lowercase()
+      if (currentDay !in officialDays && nextDay in officialDays) {
+        date = date.plusDays(1)
       }
     }
 

@@ -88,6 +88,68 @@ class EpisodeAirTimeTest {
   }
 
   @Test
+  fun `Should not shift multi-day schedule mismatches forward to TVDB airsDays`() {
+    // Harry Potter premiere on Friday Dec 25 while regular TVDB schedule is Sunday 20:00 EST.
+    val harryPotter = airedAt(
+      airDate = "2026-12-25",
+      airTime = AirTime(day = "sunday", time = "20:00", timezone = "America/New_York"),
+    )
+    assertThat(harryPotter).isEqualTo(instant("2026-12-26T01:00Z"))
+
+    // Emily in Paris S6 on Thursday Dec 24 while TVDB airsDays still lists Wednesday 03:00 EST.
+    val emilyInParis = airedAt(
+      airDate = "2026-12-24",
+      airTime = AirTime(day = "wednesday", time = "03:00", timezone = "America/New_York"),
+    )
+    assertThat(emilyInParis).isEqualTo(instant("2026-12-24T08:00Z"))
+
+    // MobLand S2 on Friday Nov 20 while TVDB airsDays still lists Sunday 03:00 GMT.
+    val mobLand = airedAt(
+      airDate = "2026-11-20",
+      airTime = AirTime(day = "sunday", time = "03:00", timezone = "Europe/London"),
+    )
+    assertThat(mobLand).isEqualTo(instant("2026-11-20T03:00Z"))
+  }
+
+  @Test
+  fun `Should not shift non-midnight slots even when the next day matches TVDB airsDays`() {
+    // Pluribus finale moved early to Wednesday Dec 24 while TVDB lists Thursday 21:00 EST.
+    val pluribus = airedAt(
+      airDate = "2025-12-24",
+      airTime = AirTime(day = "thursday", time = "21:00", timezone = "America/New_York"),
+    )
+    assertThat(pluribus).isEqualTo(instant("2025-12-25T02:00Z"))
+
+    // Bridgerton S4 on Thursday Feb 26 while TVDB lists Friday 03:00 EST.
+    val bridgerton = airedAt(
+      airDate = "2026-02-26",
+      airTime = AirTime(day = "friday", time = "03:00", timezone = "America/New_York"),
+    )
+    assertThat(bridgerton).isEqualTo(instant("2026-02-26T08:00Z"))
+  }
+
+  @Test
+  fun `Should not shift a midnight slot forward by more than one day`() {
+    // Maxton Hall premiered Thursday May 9 while TVDB lists Wednesday 00:00 Europe/Berlin.
+    val aired = airedAt(
+      airDate = "2024-05-09",
+      airTime = AirTime(day = "wednesday", time = "00:00", timezone = "Europe/Berlin"),
+    )
+
+    assertThat(aired).isEqualTo(instant("2024-05-08T22:00Z"))
+  }
+
+  @Test
+  fun `Should keep an exact day when TMDB date is already in TVDB airsDays`() {
+    val aired = airedAt(
+      airDate = "2026-08-05",
+      airTime = AirTime(day = "wednesday", time = "00:00", timezone = "America/New_York"),
+    )
+
+    assertThat(aired).isEqualTo(instant("2026-08-05T04:00Z"))
+  }
+
+  @Test
   fun `Should leave an unaired episode without a date`() {
     assertThat(airedAt(null, airTime(time = "20:00", country = "usa"))).isNull()
     assertThat(airedAt("", airTime(time = "20:00", country = "usa"))).isNull()
