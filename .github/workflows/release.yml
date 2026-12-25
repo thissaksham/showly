@@ -22,7 +22,136 @@ jobs:
         continue-on-error: true
         run: curl -sSLO https://github.com/pinterest/ktlint/releases/download/1.5.0/ktlint && chmod a+x ktlint && ./ktlint
 
+  verify-keystore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+
+      - name: Validate secrets and keystore
+        shell: bash
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+          OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import zipfile
+
+          required = [
+              "TMDB_API_KEY",
+              "TVDB_API_KEY",
+              "OMDB_API_KEY",
+              "KEYSTORE_BASE64",
+              "KEYSTORE_PASSWORD",
+          ]
+          missing = [k for k in required if not os.environ.get(k, "").strip()]
+          if missing:
+              print(f"::error::Missing required GitHub Actions secrets: {', '.join(missing)}")
+              sys.exit(1)
+
+          b64_clean = "".join(os.environ["KEYSTORE_BASE64"].split())
+          try:
+              keystore_bytes = base64.b64decode(b64_clean, validate=True)
+          except Exception as exc:
+              print(f"::error::KEYSTORE_BASE64 is not valid base64: {exc}")
+              sys.exit(1)
+
+          store_pass = os.environ["KEYSTORE_PASSWORD"].strip("\r\n")
+          key_alias = os.environ.get("KEY_ALIAS", "").strip("\r\n")
+          key_pass = os.environ.get("KEY_PASSWORD", "").strip("\r\n") or store_pass
+
+          with tempfile.TemporaryDirectory() as tmp:
+              ks_path = os.path.join(tmp, "keystore")
+              with open(ks_path, "wb") as f:
+                  f.write(keystore_bytes)
+
+              kt_env = {**os.environ, "LC_ALL": "C", "KT_STORE_PASS": store_pass, "KT_KEY_PASS": key_pass}
+              if not key_alias:
+                  kt = subprocess.run(
+                      ["keytool", "-list", "-v", "-keystore", ks_path, "-storepass:env", "KT_STORE_PASS"],
+                      env=kt_env,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      text=True,
+                  )
+                  if kt.returncode != 0:
+                      print(f"::error::Failed to open keystore ({len(keystore_bytes)} bytes) with KEYSTORE_PASSWORD.")
+                      for s in (kt.stdout, kt.stderr):
+                          if s and s.strip():
+                              print(s.strip())
+                      sys.exit(1)
+                  all_aliases, private_aliases, cur_alias = [], [], None
+                  for line in kt.stdout.splitlines():
+                      if line.startswith("Alias name:"):
+                          cur_alias = line.split(":", 1)[1].strip()
+                          all_aliases.append(cur_alias)
+                      elif line.startswith("Entry type:") and cur_alias is not None:
+                          if "PrivateKeyEntry" in line or "keyEntry" in line:
+                              private_aliases.append(cur_alias)
+                          cur_alias = None
+                  if len(private_aliases) == 1:
+                      key_alias = private_aliases[0]
+                  elif len(private_aliases) == 0 and len(all_aliases) == 1:
+                      key_alias = all_aliases[0]
+                  else:
+                      print(f"::error::Could not auto-detect KEY_ALIAS (private={private_aliases}, all={all_aliases}).")
+                      sys.exit(1)
+              else:
+                  kt = subprocess.run(
+                      ["keytool", "-list", "-keystore", ks_path, "-storepass:env", "KT_STORE_PASS", "-alias", key_alias],
+                      env=kt_env,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      text=True,
+                  )
+                  if kt.returncode != 0:
+                      print(f"::error::Failed to verify keystore ({len(keystore_bytes)} bytes) with KEYSTORE_PASSWORD and KEY_ALIAS.")
+                      for s in (kt.stdout, kt.stderr):
+                          if s and s.strip():
+                              print(s.strip())
+                      sys.exit(1)
+
+              jar_path = os.path.join(tmp, "dummy.jar")
+              with zipfile.ZipFile(jar_path, "w") as zf:
+                  zf.writestr("check.txt", "ok")
+              js = subprocess.run(
+                  [
+                      "jarsigner",
+                      "-keystore", ks_path,
+                      "-storepass:env", "KT_STORE_PASS",
+                      "-keypass:env", "KT_KEY_PASS",
+                      jar_path,
+                      key_alias,
+                  ],
+                  env=kt_env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+              )
+              if js.returncode != 0:
+                  print("::error::Keystore opened, but signing failed (check KEY_PASSWORD if different from KEYSTORE_PASSWORD).")
+                  for s in (js.stdout, js.stderr):
+                      if s and s.strip():
+                          print(s.strip())
+                  sys.exit(1)
+          print("Keystore and signing credentials verified.")
+          PY
+
   verify-tests:
+    needs: [ verify-keystore ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -50,7 +179,7 @@ jobs:
         run: ./gradlew :ui-progress-movies:testDebugUnitTest
 
   release:
-    needs: [ verify-lint, verify-tests ]
+    needs: [ verify-lint, verify-tests, verify-keystore ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
