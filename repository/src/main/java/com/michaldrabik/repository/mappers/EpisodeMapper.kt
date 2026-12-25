@@ -50,7 +50,10 @@ class EpisodeMapper @Inject constructor() {
         .map { it.trim().lowercase() }
         .filter { it.isNotBlank() }
       val currentDay = date.dayOfWeek.name.lowercase()
-      val nextDay = date.plusDays(1).dayOfWeek.name.lowercase()
+      val nextDay = date
+        .plusDays(1)
+        .dayOfWeek.name
+        .lowercase()
       if (currentDay !in officialDays && nextDay in officialDays) {
         date = date.plusDays(1)
       }

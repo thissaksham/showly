@@ -80,7 +80,7 @@ class EpisodeAirTimeTest {
     // Lucky: TMDB says Tuesday (Aug 4), but TVDB says Wednesday (Aug 5) at 00:00.
     val aired = airedAt(
       airDate = "2026-08-04",
-      airTime = AirTime(day = "wednesday", time = "00:00", timezone = "America/New_York")
+      airTime = AirTime(day = "wednesday", time = "00:00", timezone = "America/New_York"),
     )
 
     // Should land on Wednesday 5th, 09:30 AM IST (04:00 UTC)

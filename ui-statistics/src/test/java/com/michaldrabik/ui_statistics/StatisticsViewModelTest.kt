@@ -133,7 +133,7 @@ class StatisticsViewModelTest : BaseMockTest() {
 
       coEvery { showsRepository.myShows.loadAll() } returns shows
       coEvery { showsRepository.watchlistShows.loadAll() } returns shows2
-      coEvery { showsRepository.hiddenShows.loadAll() } returns shows3
+      coEvery { showsRepository.droppedShows.loadAll() } returns shows3
 
       coEvery { database.episodes.getAllWatchedForShows(any()) } returns listOf(
         TestData.createEpisode().copy(idShowTrakt = 1, runtime = 5),
