@@ -1,4 +1,1 @@
-* Added 'Login' button to Moctale Meter error state to allow recovery from expired sessions.
-* Implemented automatic redirect detection in WebView to identify invalid sessions instantly.
-* Optimized Shows and Movies sync runners by introducing light models (SyncShowInfo/SyncMovieInfo).
-* Updated DAOs to fetch only essential columns during sync, resolving CursorWindow memory errors.
+* Fixed international show episode air dates shifting forward by multiple days when TMDB and TVDB weekday schedules disagree.
