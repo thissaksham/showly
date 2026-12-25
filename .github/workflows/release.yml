@@ -87,7 +87,6 @@ jobs:
               "OMDB_API_KEY",
               "KEYSTORE_BASE64",
               "KEYSTORE_PASSWORD",
-              "KEY_ALIAS",
           ]
           missing = [k for k in required if not os.environ.get(k, "").strip()]
           if missing:
@@ -124,35 +123,74 @@ jobs:
               f.write(keystore_bytes)
 
           store_pass = os.environ["KEYSTORE_PASSWORD"].strip("\r\n")
-          key_alias = os.environ["KEY_ALIAS"].strip("\r\n")
+          key_alias = os.environ.get("KEY_ALIAS", "").strip("\r\n")
           key_pass = os.environ.get("KEY_PASSWORD", "").strip("\r\n") or store_pass
+          kt_env = {**os.environ, "LC_ALL": "C", "KT_STORE_PASS": store_pass}
+
+          if not key_alias:
+              kt = subprocess.run(
+                  ["keytool", "-list", "-v", "-keystore", "app/keystore", "-storepass:env", "KT_STORE_PASS"],
+                  env=kt_env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+              )
+              if kt.returncode != 0:
+                  print("::error::Failed to open app/keystore with KEYSTORE_PASSWORD.")
+                  if kt.stderr:
+                      print(kt.stderr.strip())
+                  sys.exit(1)
+
+              all_aliases = []
+              private_aliases = []
+              cur_alias = None
+              for line in kt.stdout.splitlines():
+                  if line.startswith("Alias name:"):
+                      cur_alias = line.split(":", 1)[1].strip()
+                      all_aliases.append(cur_alias)
+                  elif line.startswith("Entry type:") and cur_alias is not None:
+                      if "PrivateKeyEntry" in line or "keyEntry" in line:
+                          private_aliases.append(cur_alias)
+                      cur_alias = None
+
+              if len(private_aliases) == 1:
+                  key_alias = private_aliases[0]
+              elif len(private_aliases) == 0 and len(all_aliases) == 1:
+                  key_alias = all_aliases[0]
+              else:
+                  print(
+                      f"::error::Could not auto-detect KEY_ALIAS "
+                      f"(found private={private_aliases}, all={all_aliases}). Set KEY_ALIAS secret."
+                  )
+                  sys.exit(1)
+              print("Auto-detected keystore alias.")
+          else:
+              kt = subprocess.run(
+                  [
+                      "keytool",
+                      "-list",
+                      "-keystore",
+                      "app/keystore",
+                      "-storepass:env",
+                      "KT_STORE_PASS",
+                      "-alias",
+                      key_alias,
+                  ],
+                  env=kt_env,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.PIPE,
+                  text=True,
+              )
+              if kt.returncode != 0:
+                  print("::error::Failed to verify app/keystore with KEYSTORE_PASSWORD and KEY_ALIAS.")
+                  if kt.stderr:
+                      print(kt.stderr.strip())
+                  sys.exit(1)
 
           with open("app/keystore.properties", "w", encoding="utf-8") as f:
               f.write(f"storePassword={java_prop_escape(store_pass)}\n")
               f.write(f"keyAlias={java_prop_escape(key_alias)}\n")
               f.write(f"keyPassword={java_prop_escape(key_pass)}\n")
-
-          kt = subprocess.run(
-              [
-                  "keytool",
-                  "-list",
-                  "-keystore",
-                  "app/keystore",
-                  "-storepass:env",
-                  "KT_STORE_PASS",
-                  "-alias",
-                  key_alias,
-              ],
-              env={**os.environ, "KT_STORE_PASS": store_pass},
-              stdout=subprocess.DEVNULL,
-              stderr=subprocess.PIPE,
-              text=True,
-          )
-          if kt.returncode != 0:
-              print("::error::Failed to verify app/keystore with KEYSTORE_PASSWORD and KEY_ALIAS.")
-              if kt.stderr:
-                  print(kt.stderr.strip())
-              sys.exit(1)
           PY
 
       - name: Build APK
