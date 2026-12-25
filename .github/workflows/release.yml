@@ -136,9 +136,12 @@ jobs:
                   text=True,
               )
               if kt.returncode != 0:
-                  print("::error::Failed to open app/keystore with KEYSTORE_PASSWORD.")
-                  if kt.stderr:
-                      print(kt.stderr.strip())
+                  print(
+                      f"::error::Failed to open app/keystore ({len(keystore_bytes)} bytes) with KEYSTORE_PASSWORD."
+                  )
+                  for stream in (kt.stdout, kt.stderr):
+                      if stream and stream.strip():
+                          print(stream.strip())
                   sys.exit(1)
 
               all_aliases = []
@@ -177,14 +180,18 @@ jobs:
                       key_alias,
                   ],
                   env=kt_env,
-                  stdout=subprocess.DEVNULL,
+                  stdout=subprocess.PIPE,
                   stderr=subprocess.PIPE,
                   text=True,
               )
               if kt.returncode != 0:
-                  print("::error::Failed to verify app/keystore with KEYSTORE_PASSWORD and KEY_ALIAS.")
-                  if kt.stderr:
-                      print(kt.stderr.strip())
+                  print(
+                      f"::error::Failed to verify app/keystore ({len(keystore_bytes)} bytes) "
+                      "with KEYSTORE_PASSWORD and KEY_ALIAS."
+                  )
+                  for stream in (kt.stdout, kt.stderr):
+                      if stream and stream.strip():
+                          print(stream.strip())
                   sys.exit(1)
 
           with open("app/keystore.properties", "w", encoding="utf-8") as f:
