@@ -1,6 +1,6 @@
 ext.versions = [
-    versionCode: 936,
-    versionName: '3.65.4',
+    versionCode: 937,
+    versionName: '3.65.5',
 
     minSdk     : 23,
     compileSdk : 36,

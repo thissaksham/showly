@@ -15,7 +15,7 @@ import com.michaldrabik.ui_model.ImageType
 import com.michaldrabik.ui_model.Show
 import com.michaldrabik.ui_model.ShowStatus
 
-object TestData {
+internal object TestData {
 
   val DISCOVER_LIST_ITEM = DiscoverListItem(
     show = Show(

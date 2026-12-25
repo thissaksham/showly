@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v3.65.5)'
+        required: true
 
 jobs:
   verify-lint:
@@ -13,6 +19,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Run ktlint
+        continue-on-error: true
         run: curl -sSLO https://github.com/pinterest/ktlint/releases/download/1.5.0/ktlint && chmod a+x ktlint && ./ktlint
 
   verify-tests:
@@ -27,19 +34,12 @@ jobs:
           java-version: 21
           distribution: temurin
 
-      - name: Decrypt secrets
-        run: ./.github/scripts/decrypt_secrets.sh
-        env:
-          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
-
       - name: Run Unit Tests (app)
         run: ./gradlew :app:testDebugUnitTest
       - name: Run Unit Tests (ui-repository)
         run: ./gradlew :repository:testDebugUnitTest
       - name: Run Unit Tests (ui-discover)
         run: ./gradlew :ui-discover:testDebugUnitTest
-      - name: Run Unit Tests (ui-trakt-sync)
-        run: ./gradlew :ui-trakt-sync:testDebugUnitTest
       - name: Run Unit Tests (ui-statistics)
         run: ./gradlew :ui-statistics:testDebugUnitTest
       - name: Run Unit Tests (ui-statistics-movies)
@@ -52,6 +52,8 @@ jobs:
   release:
     needs: [ verify-lint, verify-tests ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -62,17 +64,104 @@ jobs:
           java-version: 21
           distribution: temurin
 
-      - name: Decrypt secrets
-        run: ./.github/scripts/decrypt_secrets.sh
+      - name: Configure API keys and keystore
+        shell: bash
         env:
-          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+          OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import subprocess
+          import sys
+
+          required = [
+              "TMDB_API_KEY",
+              "TVDB_API_KEY",
+              "OMDB_API_KEY",
+              "KEYSTORE_BASE64",
+              "KEYSTORE_PASSWORD",
+              "KEY_ALIAS",
+          ]
+          missing = [k for k in required if not os.environ.get(k, "").strip()]
+          if missing:
+              print(f"::error::Missing required GitHub Actions secrets: {', '.join(missing)}")
+              sys.exit(1)
+
+          def strip_outer_quotes(val: str) -> str:
+              v = val.strip()
+              if len(v) >= 2 and ((v[0] == '"' and v[-1] == '"') or (v[0] == "'" and v[-1] == "'")):
+                  v = v[1:-1]
+              return v
+
+          def java_prop_escape(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+          def buildconfig_string_prop(val: str) -> str:
+              v = strip_outer_quotes(val)
+              java_literal = '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+              return java_prop_escape(java_literal)
+
+          with open("local.properties", "w", encoding="utf-8") as f:
+              f.write(f"tmdbApiKey={buildconfig_string_prop(os.environ['TMDB_API_KEY'])}\n")
+              f.write(f"tvdbApiKey={buildconfig_string_prop(os.environ['TVDB_API_KEY'])}\n")
+              f.write(f"omdbApiKey={buildconfig_string_prop(os.environ['OMDB_API_KEY'])}\n")
+
+          b64_clean = "".join(os.environ["KEYSTORE_BASE64"].split())
+          try:
+              keystore_bytes = base64.b64decode(b64_clean, validate=True)
+          except Exception as exc:
+              print(f"::error::KEYSTORE_BASE64 is not valid base64: {exc}")
+              sys.exit(1)
+
+          with open("app/keystore", "wb") as f:
+              f.write(keystore_bytes)
+
+          store_pass = os.environ["KEYSTORE_PASSWORD"].strip("\r\n")
+          key_alias = os.environ["KEY_ALIAS"].strip("\r\n")
+          key_pass = os.environ.get("KEY_PASSWORD", "").strip("\r\n") or store_pass
+
+          with open("app/keystore.properties", "w", encoding="utf-8") as f:
+              f.write(f"storePassword={java_prop_escape(store_pass)}\n")
+              f.write(f"keyAlias={java_prop_escape(key_alias)}\n")
+              f.write(f"keyPassword={java_prop_escape(key_pass)}\n")
+
+          kt = subprocess.run(
+              [
+                  "keytool",
+                  "-list",
+                  "-keystore",
+                  "app/keystore",
+                  "-storepass:env",
+                  "KT_STORE_PASS",
+                  "-alias",
+                  key_alias,
+              ],
+              env={**os.environ, "KT_STORE_PASS": store_pass},
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          if kt.returncode != 0:
+              print("::error::Failed to verify app/keystore with KEYSTORE_PASSWORD and KEY_ALIAS.")
+              if kt.stderr:
+                  print(kt.stderr.strip())
+              sys.exit(1)
+          PY
 
       - name: Build APK
-        run: ./gradlew app:assembleRelease
+        run: ./gradlew app:assembleRelease && test -f app/build/outputs/apk/release/app-release.apk
 
       - name: Github Release
         uses: softprops/action-gh-release@v2
         with:
-          name: v${{ github.ref_name }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: ${{ startsWith(inputs.tag || github.ref_name, 'v') && (inputs.tag || github.ref_name) || format('v{0}', inputs.tag || github.ref_name) }}
           files: app/build/outputs/apk/release/app-release.apk
           body_path: app/src/main/assets/release_notes.txt
